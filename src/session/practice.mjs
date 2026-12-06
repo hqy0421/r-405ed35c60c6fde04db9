@@ -9,7 +9,7 @@ export function catalogSelection(phraseId, takeId) {
   return take ? { phrase, take } : null;
 }
 
-export function captureReview({ phrase, take, reference, focusBeat, beats }, id, savedAt) {
+export function captureReview({ phrase, take, reference, focusBeat, beats, tonality }, id, savedAt) {
   return {
     id,
     savedAt,
@@ -17,6 +17,7 @@ export function captureReview({ phrase, take, reference, focusBeat, beats }, id,
     takeId: take.id,
     reference: { ...reference },
     focusBeat,
+    tonality: tonality ? { ...tonality } : null,
     beats: beats.map(beat => ({ ...beat }))
   };
 }

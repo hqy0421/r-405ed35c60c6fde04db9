@@ -1,3 +1,5 @@
+import { TONIC_NAMES } from "../score/tonality.mjs";
+
 export function drawTrace(canvas, beats, track, focus, playTime) {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -19,6 +21,27 @@ export function drawTrace(canvas, beats, track, focus, playTime) {
 
   ctx.fillStyle = "#e0eee4";
   ctx.fillRect(left, y(15), right - left, y(-15) - y(15));
+
+  // 句中换主音：换调拍之后的区间用暖色底纹标出，边界画虚线并注明新主音。
+  // changeIndex 是首个 segment==="after" 的拍；换调点为第 1 拍时它等于 0，仍要绘制。
+  const changeIndex = beats.findIndex(beat => beat.segment === "after");
+  if (changeIndex >= 0) {
+    const changeBeat = beats[changeIndex];
+    ctx.fillStyle = "#b07a3c16";
+    ctx.fillRect(x(changeBeat.start), top, right - x(changeBeat.start), bottom - top);
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    line(x(changeBeat.start), top, x(changeBeat.start), bottom, "#a67c50");
+    ctx.restore();
+    const label = "换主音 " + (TONIC_NAMES[changeBeat.tonic] ?? "");
+    ctx.font = "600 10px system-ui";
+    const labelWidth = ctx.measureText(label).width;
+    ctx.fillStyle = "#7a4f27";
+    ctx.textBaseline = "top";
+    ctx.fillText(label, Math.min(x(changeBeat.start) + 4, right - labelWidth - 2), top + 1);
+    ctx.textBaseline = "middle";
+  }
+
   if (beats[focus]) {
     const beat = beats[focus];
     ctx.fillStyle = "#47826822";
@@ -44,6 +67,13 @@ export function drawTrace(canvas, beats, track, focus, playTime) {
     const at = x(beat.start);
     line(at, top, at, bottom, "#b7cac1");
     if (beat.number === 1 || width > 470) ctx.fillText(beat.start.toFixed(1), at + 2, height - 9);
+    // 音级无法在当前调确定的拍：在横轴上打琥珀色圆点，逐拍卡另有文字标明。
+    if (beat.targetKind === "unresolved") {
+      ctx.fillStyle = "#a67c50";
+      ctx.beginPath();
+      ctx.arc(x((beat.start + beat.end) / 2), bottom - 1, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
   });
 
   let previous = null;

@@ -1,4 +1,8 @@
-import { beatAt, makeScore, phrases } from "./score/phrases.mjs";
+import { beatAt, noteLabel, phrases } from "./score/phrases.mjs";
+import {
+  defaultTonalityFor, describeTonality, makeTonalScore, normalizeTonality,
+  tonicName, TONIC_NAMES, TUNING_JUST, TUNING_MODES,
+} from "./score/tonality.mjs";
 import { backgrounds, backgroundSignal, scoreSignal, takeSignal } from "./signals/samples.mjs";
 import { calibrate, gradeTake } from "./analysis/pitch.mjs";
 import { Transport } from "./audio/transport.mjs";
@@ -17,7 +21,8 @@ const state = {
   comparison: "",
   saved: null,
   journal: [],
-  playTime: null
+  playTime: null,
+  tonality: defaultTonalityFor(phrases[0])
 };
 
 let view;
@@ -60,6 +65,12 @@ function markPosition(time, isReference) {
   renderPlot();
 }
 
+function beatValueText(beat) {
+  if (beat.status === "rest") return "休止";
+  if (beat.status === "no-target") return "无可用目标";
+  return beat.cents === null ? "未测得" : formatCents(beat.cents);
+}
+
 function renderBeatCards() {
   const focusWasInside = $("beat-cards").contains(document.activeElement);
   const { beats, focusBeat, comparison } = view;
@@ -69,12 +80,26 @@ function renderBeatCards() {
     button.className = "beat";
     button.dataset.beat = beat.index;
     button.dataset.far = String(Math.abs(beat.cents ?? 0) > 15);
+    button.dataset.target = beat.targetKind ?? "equal";
+    if (beat.segment) button.dataset.segment = beat.segment;
     button.setAttribute("aria-pressed", String(beat.index === focusBeat));
     const title = document.createElement("small");
-    title.textContent = beat.bar + "." + beat.number + " 拍 · " + beat.label;
+    title.textContent = beat.bar + "." + beat.number + " 拍 · " + beat.label +
+      (beat.targetKind === "just" ? " · " + beat.degree + " 级" : "");
     const value = document.createElement("strong");
-    value.textContent = beat.status === "rest" ? "休止" : beat.cents === null ? "未测得" : formatCents(beat.cents);
+    value.textContent = beatValueText(beat);
     button.append(title, value);
+    if (beat.targetKind === "just") {
+      const target = document.createElement("small");
+      target.className = "beat-target";
+      target.textContent = tonicName(beat.tonic) + "调纯律 · " + formatHz(beat.targetHz);
+      button.append(target);
+    } else if (beat.targetKind === "unresolved") {
+      const target = document.createElement("small");
+      target.className = "beat-target";
+      target.textContent = "没有可用目标 · 当前调无此音级，仍可听实唱";
+      button.append(target);
+    }
     if (comparison) {
       const delta = document.createElement("small");
       delta.textContent = "两遍差值 " + formatCents(comparison[beat.index].difference);
@@ -84,17 +109,58 @@ function renderBeatCards() {
   }));
   const beat = beats[focusBeat];
   if (focusWasInside) $("beat-cards").children[focusBeat]?.focus();
+  const targetText = beat.status === "rest"
+    ? "休止拍"
+    : beat.targetHz === null
+      ? "没有可用目标（音级不能在当前调确定），仍可复听实唱"
+      : "目标 " + formatHz(beat.targetHz) +
+        (beat.targetKind === "just" ? "（" + tonicName(beat.tonic) + "大调 · 第 " + beat.degree + " 级纯律）" : "（平均律）");
   $("selected-beat").textContent = "已选 " + beat.bar + "." + beat.number + " 拍 · " +
-    beat.start.toFixed(2) + "–" + beat.end.toFixed(2) + " s · " +
-    (beat.targetHz === null ? "休止拍" : "目标 " + formatHz(beat.targetHz)) +
+    beat.start.toFixed(2) + "–" + beat.end.toFixed(2) + " s · " + targetText +
     " · 发声覆盖 " + Math.round(beat.coverage * 100) + "%";
+}
+
+function effectiveTonality() {
+  if (state.saved) {
+    return normalizeTonality(state.saved.tonality ?? state.tonality, state.saved.beats.length);
+  }
+  return normalizeTonality(state.tonality, state.phrase.notes.length);
+}
+
+function renderTonalityPanel() {
+  const plan = effectiveTonality();
+  const panel = document.querySelector(".tonality");
+  panel.dataset.mode = plan.mode;
+  panel.dataset.frozen = String(Boolean(state.saved));
+  $("tuning-mode").value = plan.mode;
+  const changeEntries = state.phrase.notes.map((midi, index) => ({
+    id: String(index),
+    name: "第 " + (Math.floor(index / state.phrase.meter) + 1) + "." +
+      (index % state.phrase.meter + 1) + " 拍 · " + noteLabel(midi),
+  }));
+  const changeSelect = $("change-beat");
+  const wantedChange = plan.changeBeat ?? state.focusBeat;
+  if ([...changeSelect.options].map(option => option.value).join(",") !==
+      changeEntries.map(entry => entry.id).join(",")) {
+    fillSelect(changeSelect, changeEntries, String(wantedChange));
+  } else {
+    changeSelect.value = String(wantedChange);
+  }
+  $("new-tonic").value = String(plan.tonic);
+  $("tonality-hint").textContent = describeTonality(plan, state.phrase, state.saved?.reference.hz ?? state.reference.hz);
+  for (const id of ["tuning-mode", "change-beat", "new-tonic", "apply-focus-change"]) {
+    $(id).disabled = Boolean(state.saved);
+  }
 }
 
 function renderReview() {
   const { phrase, take } = activeSelection();
   const reference = state.saved?.reference ?? state.reference;
   const focusBeat = state.focusBeat;
-  const score = makeScore(phrase, reference.hz);
+  const tonality = state.saved
+    ? normalizeTonality(state.saved.tonality ?? state.tonality, state.saved.beats.length)
+    : normalizeTonality(state.tonality, phrase.notes.length);
+  const score = makeTonalScore(phrase, reference.hz, tonality);
   const signal = signalFor(phrase, take);
   const { track, beats: computed } = gradeTake(signal, score);
   const beats = state.saved?.beats ?? computed;
@@ -102,18 +168,23 @@ function renderReview() {
   const comparison = !state.saved && comparisonTake
     ? compareBeats(beats, gradeTake(signalFor(phrase, comparisonTake), score).beats)
     : null;
-  view = { phrase, take, signal, beats, track, focusBeat, reference, comparison };
+  view = { phrase, take, signal, beats, track, focusBeat, reference, comparison, tonality };
   const summary = summarize(beats);
-  $("working-mode").textContent = state.saved ? "已保存的评分 · A4 " + formatHz(reference.hz) : "当前练习";
+  const unavailable = beats.filter(beat => beat.status === "no-target").length;
+  $("working-mode").textContent = state.saved
+    ? "已保存的评分 · A4 " + formatHz(reference.hz) + " · " + TUNING_MODES[tonality.mode]
+    : "当前练习 · " + TUNING_MODES[tonality.mode];
   $("review-title").textContent = phrase.name + " · " + take.name;
   $("summary").textContent = summary.within + "/" + summary.expected +
-    " 个目标拍在 ±15 音分内 · " + summary.measured + " 拍测得 · " + phrase.bpm + " BPM";
+    " 个目标拍在 ±15 音分内 · " + summary.measured + " 拍测得 · " + phrase.bpm + " BPM" +
+    (unavailable ? " · " + unavailable + " 拍没有可用目标（仍可听实唱）" : "");
   $("reference-value").textContent = "当前 A4 " + formatHz(state.reference.hz) +
     (state.reference.backgroundId ? " · " + state.reference.frames + " 个有效测量窗口" : " · 标准参考");
   $("compare").disabled = Boolean(state.saved);
   $("save").disabled = Boolean(state.saved);
   $("back-to-work").hidden = !state.saved;
   fillSelect($("compare"), [{ id: "", name: "关闭对照" }, ...phrase.takes.filter(item => item.id !== take.id)], state.comparison);
+  renderTonalityPanel();
   renderBeatCards();
   renderPlot();
 }
@@ -141,6 +212,16 @@ function renderJournal() {
       state.saved = record;
       state.focusBeat = record.focusBeat;
       state.comparison = "";
+      const selection = catalogSelection(record.phraseId, record.takeId);
+      if (selection) {
+        state.phrase = selection.phrase;
+        state.take = selection.take;
+        fillSelect($("phrase"), phrases, state.phrase.id);
+        fillSelect($("take"), state.phrase.takes, state.take.id);
+        state.tonality = record.tonality
+          ? normalizeTonality(record.tonality, state.phrase.notes.length)
+          : defaultTonalityFor(state.phrase);
+      }
       renderReview();
       $("play-beat").focus();
     });
@@ -169,11 +250,14 @@ function getBackground() {
 fillSelect($("phrase"), phrases, state.phrase.id);
 fillSelect($("take"), state.phrase.takes, state.take.id);
 fillSelect($("background"), backgrounds.map(item => ({ ...item, name: item.label })), backgrounds[0].id);
+fillSelect($("new-tonic"), TONIC_NAMES.map((name, id) => ({ id, name })), state.tonality.tonic);
 
 $("phrase").addEventListener("change", event => {
   state.phrase = phrases.find(phrase => phrase.id === event.target.value);
   state.take = state.phrase.takes[0];
+  state.tonality = defaultTonalityFor(state.phrase);
   fillSelect($("take"), state.phrase.takes, state.take.id);
+  fillSelect($("new-tonic"), TONIC_NAMES.map((name, id) => ({ id, name })), state.tonality.tonic);
   startWorking();
 });
 $("take").addEventListener("change", event => {
@@ -184,6 +268,34 @@ $("compare").addEventListener("change", event => {
   state.comparison = event.target.value;
   renderReview();
   if (state.playTime !== null) markPosition(state.playTime, false);
+});
+
+function applyTonalityEdit() {
+  // 只重建目标、判分、卡片与曲线；录音 PCM、拍区间和秒轴都不变，
+  // 也不调用 player.stop()，因此正在播放的原录音位置保持连续。
+  renderReview();
+  markPosition(state.playTime, false);
+}
+$("tuning-mode").addEventListener("change", event => {
+  state.tonality.mode = event.target.value === TUNING_JUST ? TUNING_JUST : "equal";
+  applyTonalityEdit();
+});
+$("change-beat").addEventListener("change", event => {
+  state.tonality.changeBeat = Number(event.target.value);
+  applyTonalityEdit();
+});
+$("new-tonic").addEventListener("change", event => {
+  state.tonality.tonic = Number(event.target.value);
+  applyTonalityEdit();
+});
+$("apply-focus-change").addEventListener("click", () => {
+  const beat = view.beats[state.focusBeat];
+  state.tonality.mode = TUNING_JUST;
+  state.tonality.changeBeat = state.focusBeat;
+  if (beat && Number.isInteger(beat.midi)) state.tonality.tonic = ((beat.midi % 12) + 12) % 12;
+  applyTonalityEdit();
+  announce("已在 " + beat.bar + "." + beat.number + " 拍（" + beat.label +
+    "）换主音为 " + tonicName(state.tonality.tonic) + "，只有该拍及之后使用新调纯律目标。");
 });
 $("measure").addEventListener("click", () => {
   player.stop();
@@ -259,3 +371,9 @@ openStudio(() => ({
     { id: "target", title: "原练习目标音", signal: scoreSignal(view.beats, false) },
   ],
 }));
+
+// 供本机浏览器检查读取当前调式方案与逐拍结果；不参与界面渲染。
+window.__pitchloom = {
+  get state() { return state; },
+  get view() { return view; },
+};

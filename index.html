@@ -53,6 +53,27 @@
         </div>
         <button id="play-all" class="primary" type="button">播放整句</button>
       </header>
+      <section class="tonality" aria-labelledby="tonality-title">
+        <div class="tonality-head">
+          <h3 id="tonality-title">句中换主音 · 纯律目标</h3>
+          <p id="tonality-hint" role="status"></p>
+        </div>
+        <div class="tonality-controls">
+          <label>律制
+            <select id="tuning-mode">
+              <option value="equal">平均律 · 全句统一目标</option>
+              <option value="just">纯律 · 选定拍换一次主音</option>
+            </select>
+          </label>
+          <label>换调拍
+            <select id="change-beat" aria-describedby="tonality-hint"></select>
+          </label>
+          <label>新主音
+            <select id="new-tonic"></select>
+          </label>
+          <button id="apply-focus-change" type="button">在选中拍换主音</button>
+        </div>
+      </section>
       <div class="toolbar">
         <button id="play-beat" type="button">复听选中拍</button>
         <button id="play-guide" type="button">听目标和节拍</button>
@@ -62,7 +83,7 @@
       <figure>
         <div id="plot-label">音分误差 <span>· ±15 音分为参考区间</span></div>
         <canvas id="trace" role="img" aria-label="按拍绘制音分误差，数值同时列在下方"></canvas>
-        <figcaption>横轴为录音秒数。缺测拍和休止拍在逐拍卡中标出。</figcaption>
+        <figcaption>横轴为录音秒数。缺测拍、休止拍，以及当前调中音级不能确定、标明「没有可用目标」的拍，都在逐拍卡中标出；这类拍不参与判分，但仍可复听实唱。</figcaption>
       </figure>
       <div id="beat-cards" class="beats" aria-label="逐拍结果"></div>
       <p id="selected-beat" class="focus"></p>

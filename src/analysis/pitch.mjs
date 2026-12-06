@@ -87,7 +87,11 @@ export function gradeTake(signal, score) {
       ...beat,
       coverage: frames ? voiced / frames : 0,
       cents: deviations.length ? median(deviations) : null,
-      status: beat.targetHz === null ? "rest" : deviations.length ? "voiced" : "missing"
+      // midi 为 null 是乐谱休止；midi 存在但 targetHz 为 null 表示当前调中
+      // 音级无法确定（没有可用目标），实唱仍被测量与覆盖统计。
+      status: beat.midi === null ? "rest"
+        : beat.targetHz === null ? "no-target"
+        : deviations.length ? "voiced" : "missing"
     }))
   };
 }
